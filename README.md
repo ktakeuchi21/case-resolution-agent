@@ -4,7 +4,9 @@
 
 Pathway is a RAG chatbot for non-clinical pharmaceutical access and patient-support work. Choose a fictional case, ask a question, prepare an email or case briefing, and inspect the documents behind the answer.
 
-**[Try the live demo](https://case-resolution-frontend.onrender.com/)** · [Explore the knowledge](https://case-resolution-frontend.onrender.com/#knowledge) · [View evaluation](https://case-resolution-frontend.onrender.com/#evaluation)
+**[Try the live demo](https://kaitakeuchi.com/projects/pathway/)** · [Explore the knowledge](https://kaitakeuchi.com/projects/pathway/#knowledge) · [View evaluation](https://kaitakeuchi.com/projects/pathway/#evaluation)
+
+The app is served through a narrow Cloudflare route to the existing Render frontend and API. The [portfolio case study](https://kaitakeuchi.com/project-notes/pathway/) is separate; the [direct Render address](https://case-resolution-frontend.onrender.com/) remains available.
 
 ## Why I built Pathway
 

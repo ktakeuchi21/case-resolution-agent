@@ -10,7 +10,7 @@ import { Database,connection } from '../db/database.ts';
 import type { AgentService } from '../agent/service.ts';
 import { Application,uploadFixtures } from './service.ts';
 import { Sessions,HttpError } from './session.ts';
-import { configuredPublicOrigin, configuredFrontendOrigin } from './origin.ts';
+import { configuredPublicOrigin, configuredFrontendOrigin, portfolioOrigin } from './origin.ts';
 import { databaseProfile,inspectDatabaseProfile } from '../db/profile.ts';
 const bodyLimit=12_000;
 async function body(req:IncomingMessage,limit=bodyLimit){
@@ -37,7 +37,8 @@ export function createApplicationServer(options:{db?:Database;sessionDb?:Databas
    if(url.pathname.startsWith('/api/')){
     if(req.headers['sec-fetch-site']==='cross-site')throw new HttpError(403,'Cross-site requests are not allowed.');
     const origin=req.headers.origin,expected=publicOrigin;
-    if(origin&&origin!==(expected??`http://${host}`)&&origin!==frontendOrigin)throw new HttpError(403,'Request origin is not allowed.');
+    const fromPortfolio=origin===portfolioOrigin&&url.pathname.startsWith('/api/rag/');
+    if(origin&&origin!==(expected??`http://${host}`)&&origin!==frontendOrigin&&!fromPortfolio)throw new HttpError(403,'Request origin is not allowed.');
     if(active>=2)throw new HttpError(503,'The demo is busy. Please retry in a moment.');active++;counted=true;
     if(url.pathname.startsWith('/api/rag/')){await ragHttp(req,res,url,rag,body,json);return;}
     if(url.pathname==='/api/session'&&req.method==='GET'){

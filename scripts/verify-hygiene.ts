@@ -4,10 +4,10 @@ import { join,extname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { textHash } from '../src/integrity.ts';
-const walk=(dir:string):string[]=>readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(dir,e.name)):e.isFile()?[join(dir,e.name)]:[]);
-const roots=['src','web','fixtures','migrations','docs','tests','scripts','artifacts/rebuild'];
+const walk=(dir:string):string[]=>readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()&&e.name==='.wrangler'?[]:e.isDirectory()?walk(join(dir,e.name)):e.isFile()?[join(dir,e.name)]:[]);
+const roots=['src','web','fixtures','migrations','docs','tests','scripts','hosting','artifacts/rebuild'];
 let inspected=0;for(const file of roots.flatMap(walk)){
- if(!['.ts','.js','.json','.md','.html','.css','.sql','.txt','.svg'].includes(extname(file)))continue;
+ if(!['.ts','.js','.mjs','.json','.jsonc','.md','.html','.css','.sql','.txt','.svg'].includes(extname(file)))continue;
  const raw=readFileSync(file,'utf8');
  const text=file==='tests/app/security.test.ts'?raw.replace('postgresql:'+'//synthetic:test-secret@invalid/database','REVIEWED_SYNTHETIC_ERROR_CANARY'):raw;assert(!/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bsk-(?:proj-)?[A-Za-z0-9_-]{30,}|postgres(?:ql)?:\/\/[^\s:"']+:[^\s@"']+@/.test(text),'Potential credential in '+file+'; inspect privately');inspected++;
 }

@@ -1,3 +1,7 @@
+// The portfolio's narrow Pathway edge route forwards the browser Origin unchanged.
+// This additional origin is trusted only for the RAG API, not the legacy app APIs.
+export const portfolioOrigin = 'https://kaitakeuchi.com';
+
 export function configuredPublicOrigin(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const fromRender = !env.PUBLIC_ORIGIN && env.RENDER === 'true';
   const raw = env.PUBLIC_ORIGIN || (fromRender ? env.RENDER_EXTERNAL_URL : undefined);

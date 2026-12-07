@@ -44,7 +44,7 @@ function agentAvatar(item, size = 'message', lazy = false) {
   const portrait = agentPortraits[item.id];
   return el('span', { class: 'agent-avatar agent-avatar--' + size, 'data-agent': item.id, 'aria-hidden': 'true', title: 'Illustrative stock portrait · Pathway AI agent' },
     el('span', { class: 'agent-avatar-fallback' }, 'p'),
-    portrait ? el('img', { src: '/images/agents/' + portrait.file + '.webp', alt: '', width: '256', height: '256', decoding: 'async', loading: lazy ? 'lazy' : 'eager', onerror: event => { event.currentTarget.hidden = true; } }) : null);
+    portrait ? el('img', { src: new URL('images/agents/' + portrait.file + '.webp', import.meta.url).href, alt: '', width: '256', height: '256', decoding: 'async', loading: lazy ? 'lazy' : 'eager', onerror: event => { event.currentTarget.hidden = true; } }) : null);
 }
 function toast(text) { const n = $('#notice'); n.textContent = text; n.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { n.hidden = true; }, 4500); }
 function announce(text) { $('#announcement').textContent = text; }
@@ -95,7 +95,7 @@ function startWalkthrough() {
   walkthrough.start({title,steps,trigger:$('#walkthrough-trigger')});
 }
 async function api(path, input, onStage, signal) {
-  const response = await fetch('/api/rag/' + path, { method: input ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+  const response = await fetch(new URL('api/rag/' + path, import.meta.url), { method: input ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
     headers: input ? { 'Content-Type': 'application/json', 'X-CSRF-Token': state.session?.csrf || '', ...(onStage ? { Accept: 'application/x-ndjson' } : {}) } : {},
     ...(input ? { body: JSON.stringify(input) } : {}), signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000) });
   if (!response.ok) { const error = new Error('Request failed'); error.status = response.status; throw error; }
@@ -458,8 +458,8 @@ window.addEventListener('resize',()=>document.querySelectorAll('.answer-menu:pop
 window.addEventListener('pagehide',()=>{walkthrough.close({restoreFocus:false});analytics.pause();stopActivity();});
 window.addEventListener('pageshow',e=>{if(e.persisted){analytics.resume();if(state.route==='conversation')void connect(null,state.conversation?.id);}});
 try {
-  const response=await fetch('/rag-catalog.json',{cache:'no-cache'});if(!response.ok)throw new Error('Catalog unavailable');state.catalog=await response.json();await route();
-  void fetch('/healthz',{cache:'no-store',signal:AbortSignal.timeout(90000)}).catch(()=>{});
+  const response=await fetch(new URL('rag-catalog.json',import.meta.url),{cache:'no-cache'});if(!response.ok)throw new Error('Catalog unavailable');state.catalog=await response.json();await route();
+  void fetch(new URL('healthz',import.meta.url),{cache:'no-store',signal:AbortSignal.timeout(90000)}).catch(()=>{});
 } catch {
   $('#app').replaceChildren(el('main',{id:'main',class:'page'},el('h1',{},'Pathway is taking a moment.'),p('The scenarios could not load. Please try again.'),button('Reload',()=>location.reload(),'button primary')));
 }
