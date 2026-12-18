@@ -1,6 +1,6 @@
 import { createPageAnalytics } from './analytics.js';
 import { analyticsWebsiteId } from './analytics-config.js';
-import { ActivityRun, activityTimeoutMs, readRagStream } from './rag-activity.js';
+import { ActivityRun, activityTimeoutMs, openSession, readRagStream } from './rag-activity.js';
 import { createWalkthrough } from './rag-walkthrough.js';
 
 const $ = selector => document.querySelector(selector);
@@ -9,6 +9,7 @@ const state = { catalog: null, conversation: null, session: null, busy: false, c
 const evidencePanels = new Map();
 const activityPanels = new Map();
 let activityRun = null, activityTimer = null;
+let connectingSession = null;
 const compactViewport = matchMedia('(max-width: 1023px)');
 let contextOpen = false;
 const walkthrough = createWalkthrough();
@@ -99,6 +100,9 @@ async function api(path, input, onStage, signal) {
     headers: input ? { 'Content-Type': 'application/json', 'X-CSRF-Token': state.session?.csrf || '', ...(onStage ? { Accept: 'application/x-ndjson' } : {}) } : {},
     ...(input ? { body: JSON.stringify(input) } : {}), signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000) });
   if (!response.ok) { const error = new Error('Request failed'); error.status = response.status; throw error; }
+  if (path==='session' && !response.headers.get('content-type')?.includes('application/json')) {
+    throw Object.assign(new Error('Session service is starting'), {status:503});
+  }
   if (onStage && response.headers.get('content-type')?.includes('application/x-ndjson')) {
     return readRagStream(response.body,onStage);
   }
@@ -134,7 +138,7 @@ function home() {
     el('div', { class: 'proof-strip' }, p('ASK NATURALLY', 'eyebrow'), p('Follow the conversation.'), p('Inspect the exact passages.'), link('Explore the Knowledge Packs →', '#knowledge')), footer());
 }
 function orientation(item) {
-  return el('section', { class: 'orientation' }, p('YOUR SCENARIO IS READY', 'eyebrow'),
+  return el('section', { class: 'orientation' }, p(state.connecting ? 'CONNECTING TO PATHWAY…' : state.error ? 'CONNECTION UNAVAILABLE' : 'YOUR SCENARIO IS READY', 'eyebrow'),
     el('h2', {}, 'Welcome, ' + item.user.name.split(' ')[0] + '.'), p(item.description),
     el('div', { class: 'prompt-grid', 'aria-label': 'Example questions' }, item.prompts.map(text => button(text + ' ↗', () => send(text), 'prompt', { disabled: state.connecting || state.busy || !state.conversation?.id }))),
     p('Administrative support only. No clinical, payer or delivery decisions. Drafts are never sent.', 'small muted'));
@@ -300,7 +304,7 @@ function watchActivity(convo,turn) {
       if(activityRun!==run)return;
       clearInterval(activityTimer);activityTimer=null;activityPanels.set(activityKey(turn),false);state.busy=false;
       render();
-      announce(turn.status==='complete'?'Pathway’s answer is ready. Sources used: '+turn.response.citations.length+'.':'The answer could not be completed. Your message is saved. Retry is available.');
+      announce(turn.status==='complete'?'Pathway’s answer is ready. Sources used: '+turn.response.citations.length+'.':turn.error||'The answer could not be completed.');
     }
   });
   activityRun=run;activityTimer=setInterval(()=>void run.tick(),1000);return run;
@@ -323,9 +327,18 @@ function turnView(turn) {
     if (turn.response.workProduct) reply.append(workProduct(turn, item));
     reply.append(answerTools(turn));
   } else if (turn.status === 'pending' && state.busy) { if(!activity)reply.append(p('Waiting for Pathway…','progress')); }
-  else reply.append(el('div', { class: 'recovery', role: 'alert' }, p('I couldn’t complete that answer. Your message is saved.'),
-    button('Retry', () => send(turn.question,turn.id,true), 'button secondary', { disabled: state.busy || turn.packId !== state.conversation.packId }),
-    turn.packId !== state.conversation.packId ? p('Return to this answer’s Knowledge Pack to retry.', 'small muted') : null));
+  else {
+    const exhausted=(turn.recordedAttempt??turn.attempt)>=3;
+    reply.append(el('div', { class: 'recovery', role: 'alert' }, p(turn.error || 'Pathway couldn’t complete an answer.'),
+      exhausted ? p('This message has reached its retry limit.','small') :
+        button('Retry', () => send(turn.question,turn.id,true), 'button secondary', { disabled: state.busy || turn.packId !== state.conversation.packId }),
+      !exhausted && turn.packId !== state.conversation.packId ? p('Return to this answer’s Knowledge Pack to retry.', 'small muted') : null));
+    if (turn.trace?.passages?.length) {
+      reply.append(disclosure('Related passages from '+item.shortName, 'matches-'+turn.id,
+        turn.trace.passages.slice(0,3).map(source=>el('article',{class:'source'},p(source.title,'source-title'),
+          p(source.section+' · Version '+source.version,'small muted'),el('blockquote',{},source.text))), 'evidence source-disclosure'));
+    }
+  }
   return el('section', { class: 'turn', 'data-turn': turn.id, 'data-pack': turn.packId }, question, reply);
 }
 function conversation() {
@@ -406,13 +419,17 @@ async function connect(scenarioId, conversationId) {
   stopActivity();state.busy=false;
   const epoch = ++state.epoch; state.connecting = true; state.error = ''; render(); if(!conversationId && $('.thread-scroll')) $('.thread-scroll').scrollTop=0;
   try {
-    state.session = await api('session');
-    const convo = conversationId ? await api('conversation?id='+encodeURIComponent(conversationId)) : await api('start',{scenarioId});
+    const deadline = AbortSignal.timeout(90000);
+    connectingSession ??= openSession(signal=>api('session',undefined,undefined,signal),deadline).finally(()=>{connectingSession=null;});
+    const session = await connectingSession;
+    if(epoch!==state.epoch) return;
+    state.session = session;
+    const convo = conversationId ? await api('conversation?id='+encodeURIComponent(conversationId),undefined,undefined,deadline) : await api('start',{scenarioId},undefined,deadline);
     if(epoch!==state.epoch) return;
     state.conversation=convo; state.selectedPack=convo.packId;
     resumeActivity(convo);
     history.replaceState(null,'','#conversation/'+convo.id); try { sessionStorage.setItem('pathway.rag.last',convo.id); } catch { /* Server history is sufficient when local storage is unavailable. */ }
-  } catch (error) { if(epoch!==state.epoch)return; state.error = error.status===404 && conversationId ? 'This conversation has expired or belongs to another browser session. Choose a scenario to start again.' : 'The demo could not connect. Please retry; the free service may take a moment to wake up.'; }
+  } catch (error) { if(epoch!==state.epoch)return; state.error = error.status===404 && conversationId ? 'This conversation has expired or belongs to another browser session. Choose a scenario to start again.' : error.status===429 ? 'The demo has reached a request limit. Please wait before trying again.' : 'Pathway couldn’t connect. Please try again in a moment.'; }
   finally { if(epoch===state.epoch) {state.connecting=false;render();focusComposer();if(state.conversation?.turns.length)lastMessage();else if($('.thread-scroll'))$('.thread-scroll').scrollTop=0;} }
 }
 async function route() {
@@ -438,17 +455,16 @@ async function send(text, requestId = crypto.randomUUID(), retry = false) {
   const convo=state.conversation, existing=convo.turns.find(t=>t.id===requestId);
   const turn=existing||{id:requestId,question:text,packId:convo.packId,createdAt:new Date().toISOString(),response:null,trace:null,feedback:null};
   turn.recordedAttempt=turn.recordedAttempt??turn.attempt??0;
-  turn.status='pending';turn.attempt=turn.recordedAttempt+1;delete turn.activity;activityPanels.delete(activityKey(turn));
+  turn.status='pending';turn.attempt=turn.recordedAttempt+1;turn.error=null;delete turn.activity;activityPanels.delete(activityKey(turn));
   if(!existing)convo.turns.push(turn);
   const run=watchActivity(convo,turn);
   state.draft='';render();lastMessage();focusComposer();announce('Pathway is preparing your answer.');
   try {
     const result=await api('send',{conversationId:convo.id,requestId,text,retry},event=>run.stage(event),run.controller.signal);
     run.snapshot(result);
-    if(!run.stopped)run.fail();
-  } catch {
-    // A completed turn may already have been saved before a transport interruption.
-    if(!run.stopped){try{run.snapshot(await run.read(run.controller.signal));}catch{} if(!run.stopped)run.fail();}
+    if(!run.stopped)await run.interrupted();
+  } catch (error) {
+    await run.interrupted(error);
   }
 }
 $('.skip').addEventListener('click',event=>{event.preventDefault();$('#main')?.focus();});
@@ -458,8 +474,10 @@ window.addEventListener('resize',()=>document.querySelectorAll('.answer-menu:pop
 window.addEventListener('pagehide',()=>{walkthrough.close({restoreFocus:false});analytics.pause();stopActivity();});
 window.addEventListener('pageshow',e=>{if(e.persisted){analytics.resume();if(state.route==='conversation')void connect(null,state.conversation?.id);}});
 try {
+  // One warm-up per visit, in parallel with the public catalog. Deep links
+  // already make a session request immediately. Never ping an idle tab.
+  if (!/^#(scenario|conversation)\//.test(location.hash)) void fetch(new URL('healthz',import.meta.url),{cache:'no-store',signal:AbortSignal.timeout(90000)}).catch(()=>{});
   const response=await fetch(new URL('rag-catalog.json',import.meta.url),{cache:'no-cache'});if(!response.ok)throw new Error('Catalog unavailable');state.catalog=await response.json();await route();
-  void fetch(new URL('healthz',import.meta.url),{cache:'no-store',signal:AbortSignal.timeout(90000)}).catch(()=>{});
 } catch {
   $('#app').replaceChildren(el('main',{id:'main',class:'page'},el('h1',{},'Pathway is taking a moment.'),p('The scenarios could not load. Please try again.'),button('Reload',()=>location.reload(),'button primary')));
 }

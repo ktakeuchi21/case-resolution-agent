@@ -4,16 +4,38 @@ import { Answer, RagError } from './contracts.ts';
 import type { KnowledgePack, RetrievalTrace, Turn, Usage } from './contracts.ts';
 import { dimensions, embeddingModel } from './retrieval.ts';
 
-export const defaultConversationModel='gpt-5-mini';
-// Standard token prices per million, verified against official model pages 2026-09-12.
-// Keep the previous mini available for reproducibility; flagship models are not allowed.
+export const defaultConversationModel='gpt-6-luna';
+// The hosted service pinned the alias shut down on 2026-12-11. Resolve it once,
+// before any request, so session metadata and generation always agree. No failover.
+export function configuredConversationModel(model=process.env.PATHWAY_RAG_MODEL) {
+ return model===undefined||model==='gpt-5-mini'||model==='gpt-5-mini-2025-08-07'?defaultConversationModel:model;
+}
+// Standard USD per million tokens. Retain older prices for recorded evaluations.
 const modelSettings:Record<string,{input:number;cache:number;output:number;reasoning:boolean}>={
+ 'gpt-6-luna':{input:.1,cache:.01,output:.5,reasoning:true},
  'gpt-5-mini':{input:.25,cache:.025,output:2,reasoning:true},
  'gpt-4.1-mini':{input:.4,cache:.1,output:1.6,reasoning:false},
  'gpt-4.1-mini-2025-04-14':{input:.4,cache:.1,output:1.6,reasoning:false},
  'gpt-5.4-mini':{input:.75,cache:.075,output:4.5,reasoning:true},
  'gpt-5.4-mini-2026-03-17':{input:.75,cache:.075,output:4.5,reasoning:true},
 };
+
+const count=z.number().int().nonnegative();
+const measuredUsage=z.object({
+ input_tokens:count,output_tokens:count,
+ input_tokens_details:z.object({
+  cached_tokens:count,cache_write_tokens:count.optional(),
+  cache_write_tokens_details:z.object({ttl_30m_tokens:count,ttl_12h_tokens:count}).optional(),
+ }).optional(),
+});
+function providerFailure(status:number){
+ // Never log response bodies, arbitrary provider messages or authorization headers.
+ if(status===401||status===403)return 'PROVIDER_ACCESS_DENIED';
+ if(status===404)return 'PROVIDER_MODEL_UNAVAILABLE';
+ if(status===429)return 'PROVIDER_LIMIT';
+ if(status>=400&&status<500)return 'PROVIDER_REQUEST_REJECTED';
+ return 'PROVIDER_UNAVAILABLE';
+}
 
 const instructions=`# Role
 You are Pathway, a friendly administrative support worker in a wholly synthetic pharmaceutical-support demo. Answer the current question directly using the selected scenario, user identity and Knowledge Pack. You cannot send messages or perform real actions.
@@ -75,7 +97,7 @@ export class OpenAIConversation {
  #started=performance.now();
  #generationUsage:Usage|null=null;
  readonly key:string;readonly reserve:()=>Promise<void>;readonly model:string;readonly transport:typeof fetch;
- constructor(key:string,reserve:()=>Promise<void>,model=process.env.PATHWAY_RAG_MODEL??defaultConversationModel,transport:typeof fetch=fetch){
+ constructor(key:string,reserve:()=>Promise<void>,model=configuredConversationModel(),transport:typeof fetch=fetch){
   if(!Object.hasOwn(modelSettings,model))throw new RagError('MODEL_CONFIGURATION');
   this.key=key;this.reserve=reserve;this.model=model;this.transport=transport;
  }
@@ -84,7 +106,8 @@ export class OpenAIConversation {
   const rate=modelSettings[this.model]!;
   return {...usage,embeddingInputTokens:this.embeddingInputTokens,embeddingRequests:this.embeddingRequests,unmeasuredRequests:this.unmeasuredRequests,
    latencyMs:Math.round(performance.now()-this.#started),estimatedCostUsd:this.unmeasuredRequests?null:
-    ((usage.inputTokens-usage.cachedInputTokens)*rate.input+usage.cachedInputTokens*rate.cache+usage.outputTokens*rate.output+this.embeddingInputTokens*.02)/1e6};
+    ((usage.inputTokens-usage.cachedInputTokens+(usage.cacheWrites30m??0)*.25+(usage.cacheWrites12h??0)*1.5)*rate.input+
+     usage.cachedInputTokens*rate.cache+usage.outputTokens*rate.output+this.embeddingInputTokens*.02)/1e6};
  }
  async embed(texts:string[]){
   await this.reserve();this.embeddingRequests++;this.unmeasuredRequests++;
@@ -120,15 +143,24 @@ export class OpenAIConversation {
   for(let attempt=0;attempt<2;attempt++){
    await this.reserve();usage.requests++;this.unmeasuredRequests++;
    await progress('generating');
-   const res=await this.transport('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:`Bearer ${this.key}`,'Content-Type':'application/json'},signal:AbortSignal.timeout(30000),
+   const res=await this.transport('https://api.openai.com/v1/responses',{method:'POST',redirect:'error',headers:{Authorization:`Bearer ${this.key}`,'Content-Type':'application/json'},signal:AbortSignal.timeout(30000),
     body:JSON.stringify({model:this.model,store:false,instructions,...(modelSettings[this.model]!.reasoning?{reasoning:{effort:process.env.PATHWAY_RAG_REASONING??'low'}}:{}),max_output_tokens:2400,input:input+repair,
      text:{format:{type:'json_schema',name:'pathway_rag_answer',strict:true,schema}}})});
-   if(!res.ok)throw new RagError(res.status===429?'PROVIDER_LIMIT':'PROVIDER_UNAVAILABLE');
+   if(!res.ok){
+    void res.body?.cancel().catch(()=>{});
+    throw new RagError(providerFailure(res.status));
+   }
    const raw=await res.text();if(raw.length>150000)throw new RagError('PROVIDER_RESPONSE_LIMIT');
    let payload:any;try{payload=JSON.parse(raw);}catch{throw new RagError('PROVIDER_RESPONSE_INVALID');}
-   const measured=z.object({input_tokens:z.number().int().nonnegative(),output_tokens:z.number().int().nonnegative(),input_tokens_details:z.object({cached_tokens:z.number().int().nonnegative()}).optional()}).safeParse(payload.usage);
-   if(measured.success&&(!measured.data.input_tokens_details||measured.data.input_tokens_details.cached_tokens<=measured.data.input_tokens)){
-    usage.inputTokens+=measured.data.input_tokens;usage.cachedInputTokens+=measured.data.input_tokens_details?.cached_tokens??0;usage.outputTokens+=measured.data.output_tokens;this.unmeasuredRequests--;
+   const measured=measuredUsage.safeParse(payload.usage);
+   if(measured.success){
+    const details=measured.data.input_tokens_details,reads=details?.cached_tokens??0,writes=details?.cache_write_tokens??0;
+    const short=details?.cache_write_tokens_details?.ttl_30m_tokens??0,long=details?.cache_write_tokens_details?.ttl_12h_tokens??0;
+    if(reads+writes<=measured.data.input_tokens&&short+long===writes){
+     usage.inputTokens+=measured.data.input_tokens;usage.cachedInputTokens+=reads;usage.outputTokens+=measured.data.output_tokens;
+     if(writes){usage.cacheWrites30m=(usage.cacheWrites30m??0)+short;usage.cacheWrites12h=(usage.cacheWrites12h??0)+long;}
+     this.unmeasuredRequests--;
+    }
    }
    if(payload.status!=='completed')throw new RagError('PROVIDER_INCOMPLETE');
    await progress('checking');

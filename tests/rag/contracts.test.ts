@@ -4,7 +4,7 @@ import { Passage, SendInput } from '../../src/rag/contracts.ts';
 import type { RetrievalTrace, Turn } from '../../src/rag/contracts.ts';
 import { packs, passages, documents } from '../../src/rag/corpus.ts';
 import { contextualQuery, eligible, lexicalControl } from '../../src/rag/retrieval.ts';
-import { validateAnswer, numberCitations, OpenAIConversation } from '../../src/rag/provider.ts';
+import { validateAnswer, numberCitations, OpenAIConversation, configuredConversationModel } from '../../src/rag/provider.ts';
 import { providerDailyCeiling } from '../../src/rag/service.ts';
 import { evaluationCases } from '../../src/rag/evaluation-cases.ts';
 // Citation/provider unit fixtures use a fixed evidence set; ranking is evaluated separately.
@@ -47,6 +47,36 @@ test('one bounded malformed-citation repair reuses evidence and accounts for bot
 test('provider errors do not fabricate an answer or trigger a format repair',async()=>{
  let n=0;const model=new OpenAIConversation('fixture',async()=>{n++;},'gpt-5.4-mini',(async()=>new Response('{}',{status:503})) as typeof fetch);
  await assert.rejects(model.generate('missing?',packs[0]!,trace,[]));assert.equal(n,1);
+});
+
+test('the retired hosted model resolves before generation and Luna cache writes are counted once',async()=>{
+ assert.equal(configuredConversationModel('gpt-5-mini'),'gpt-6-luna');
+ assert.equal(configuredConversationModel('gpt-5-mini-2025-08-07'),'gpt-6-luna');
+ assert.equal(configuredConversationModel('gpt-5.4-mini'),'gpt-5.4-mini');
+ assert.throws(()=>new OpenAIConversation('fixture',async()=>{},configuredConversationModel('unknown')));
+ let calls=0;
+ const transport=(async(_url:unknown,init:RequestInit)=>{
+  const body=JSON.parse(init.body as string);
+  assert.equal(body.model,'gpt-6-luna');assert.equal(body.store,false);assert.equal(body.text.format.strict,true);
+  assert.equal(body.reasoning.effort,'low');assert.equal(init.redirect,'error');
+  return Response.json({status:'completed',usage:{input_tokens:1000,output_tokens:100,input_tokens_details:{
+   cached_tokens:200,cache_write_tokens:300,cache_write_tokens_details:{ttl_30m_tokens:200,ttl_12h_tokens:100}}},
+   output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(valid)}]}]});
+ }) as typeof fetch;
+ const model=new OpenAIConversation('fixture',async()=>{calls++;},configuredConversationModel('gpt-5-mini'),transport);
+ const {response,usage}=await model.generate('missing?',packs[0]!,trace,[]);
+ assert.equal(calls,1);assert.deepEqual(response,valid);assert.equal(usage.model,'gpt-6-luna');
+ assert.equal(usage.estimatedCostUsd,(500*.1+200*.01+200*.125+100*.25+100*.5)/1e6);
+});
+
+test('provider HTTP errors have distinct safe categories without a second request or response text',async()=>{
+ for(const [status,code] of [[401,'PROVIDER_ACCESS_DENIED'],[403,'PROVIDER_ACCESS_DENIED'],[404,'PROVIDER_MODEL_UNAVAILABLE'],
+  [429,'PROVIDER_LIMIT'],[400,'PROVIDER_REQUEST_REJECTED'],[503,'PROVIDER_UNAVAILABLE']] as const){
+  let calls=0;
+  const model=new OpenAIConversation('fixture',async()=>{calls++;},'gpt-6-luna',(async()=>new Response('private detail',{status})) as typeof fetch);
+  await assert.rejects(model.generate('missing?',packs[0]!,trace,[]),{message:code});
+  assert.equal(calls,1);assert.equal(model.usageSnapshot().estimatedCostUsd,null);
+ }
 });
 
 test('failed bounded repairs retain measured usage; missing provider usage remains unknown',async()=>{

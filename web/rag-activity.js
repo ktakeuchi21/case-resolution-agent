@@ -1,5 +1,18 @@
 // Activity describes observed application work; no stage is advanced by a timer.
 export const activityTimeoutMs = 90000;
+
+// Only retry the session lookup during startup. Never replay a conversation
+// creation, send or other write when a proxy loses its response.
+export async function openSession(read, signal, delay = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  for (const wait of [0, 800, 1600, 3200, 6400]) {
+    if (wait) await delay(wait);
+    signal.throwIfAborted();
+    try { return await read(signal); }
+    catch (error) {
+      if (wait === 6400 || signal.aborted || ![502, 503, 504].includes(error.status)) throw error;
+    }
+  }
+}
 const stages = new Set(['searching','retrieved','generating','checking','repairing','complete','failed']);
 const validEvent = event => event && typeof event.turnId === 'string' && Number.isInteger(event.attempt) && event.attempt > 0 &&
   Number.isInteger(event.sequence) && event.sequence > 0 && event.sequence <= 16 && stages.has(event.stage) &&
@@ -70,9 +83,24 @@ export class ActivityRun {
     this.turn.recordedAttempt=result.attempt;
     this.stop(); this.onFinish();
   }
+  async interrupted(error) {
+    if (this.stopped) return;
+    // An interrupted stream is not proof of a failed turn. If the server
+    // accepted it, let the normal bounded observer retrieve its final state.
+    if (![400, 401, 403, 413, 429].includes(error?.status)) {
+      try { this.snapshot(await this.read(this.controller.signal)); } catch { /* Keep the original deadline. */ }
+      if (this.stopped || this.turn.recordedAttempt === this.attempt) return;
+    }
+    this.turn.error = error?.status === 401 || error?.status === 403
+      ? 'Your session has expired or changed. Start a new conversation to continue.'
+      : error?.status === 429 ? 'The demo has reached a request limit. Please wait before trying again.'
+      : 'Pathway couldn’t confirm delivery. Your question is still here in this tab.';
+    this.fail();
+  }
   fail() {
     if(this.stopped)return;
     this.turn.activity.elapsedMs=this.elapsed(); this.turn.activity.finishedAt=new Date(this.now()).toISOString();
+    this.turn.error ||= 'Pathway hasn’t confirmed an answer yet. Reload to check for a saved reply.';
     this.turn.status='failed'; this.stop(); this.onFinish();
   }
   stop() { this.stopped=true; this.controller.abort(); }

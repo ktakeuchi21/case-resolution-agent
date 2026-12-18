@@ -1,10 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-expect-error Native browser ES module, exercised directly without bundling.
-import { ActivityRun, readRagStream } from '../../web/rag-activity.js';
+import { ActivityRun, openSession, readRagStream } from '../../web/rag-activity.js';
 const event=(sequence:number,stage='searching',attempt=1)=>({turnId:'turn',attempt,sequence,stage,message:stage+'…',elapsedMs:sequence*100});
 const pending=()=>({id:'turn',attempt:1,status:'pending',activity:{startedAt:new Date(10000).toISOString(),elapsedMs:0,events:[] as any[]}});
 const stream=(chunks:Uint8Array[])=>new ReadableStream({start(c){for(const chunk of chunks)c.enqueue(chunk);c.close();}});
+test('startup retries transient session reads only, respects cancellation, and never loops on a rate limit',async()=>{
+ const controller=new AbortController(),waits:number[]=[];
+ const delay=async(ms:number)=>{waits.push(ms);};
+ let calls=0;
+ const read=async()=>{if(++calls<3)throw {status:503};return 'ready';};
+ assert.equal(await openSession(read,controller.signal,delay),'ready');assert.deepEqual(waits,[800,1600]);
+ calls=0;await assert.rejects(openSession(async()=>{calls++;throw {status:502};},controller.signal,delay));assert.equal(calls,5);
+ calls=0;await assert.rejects(openSession(async()=>{calls++;throw {status:429};},controller.signal,delay));assert.equal(calls,1);
+ controller.abort();await assert.rejects(openSession(read,controller.signal,delay));assert.equal(calls,1);
+});
+
+test('lost streams keep observing an accepted turn until its stored answer arrives',async()=>{
+ let clock=10000,finished=0,reads=0;const turn=pending();
+ const run=new ActivityRun(turn,{read:async()=>++reads===1?pending():{...pending(),status:'complete',response:{answer:'Saved reply'}},
+  update:()=>{},finish:()=>finished++,now:()=>clock});
+ await run.interrupted();assert.equal(turn.status,'pending');assert.equal(finished,0);
+ clock+=3100;await run.tick();assert.equal(turn.status,'complete');assert.equal(finished,1);assert.equal(reads,2);
+ await run.interrupted();assert.equal(finished,1);assert.equal(reads,2);
+});
+
+test('connection loss after a stage survives a transient read failure, but rejected writes never claim to be saved',async()=>{
+ const turn=pending();const opts={read:async()=>{throw Error('offline');},update:()=>{},finish:()=>{},now:()=>10000};
+ const run=new ActivityRun(turn,opts);run.stage(event(1));await run.interrupted();assert.equal(turn.status,'pending');run.stop();
+ const rejected=new ActivityRun(pending(),opts);await rejected.interrupted({status:429});
+ assert.equal(rejected.turn.status,'failed');assert.match(rejected.turn.error,/limit/);assert.doesNotMatch(rejected.turn.error,/saved/);
+});
 test('NDJSON handles fragmented Unicode, buffered events, final lines and transport errors',async()=>{
  const turn={...pending(),status:'complete'},events:any[]=[];
  const bytes=new TextEncoder().encode(JSON.stringify({type:'stage',...event(1)})+'\n'+JSON.stringify({type:'result',turn}));

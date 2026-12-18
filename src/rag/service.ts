@@ -6,7 +6,7 @@ import type { Session, Sessions } from '../app/session.ts';
 import { HttpError } from '../app/session.ts';
 import { providerConfiguration, reserveProviderRequest } from '../agent/runtime.ts';
 import { PackId, SendInput, RagError, recoveryMessage } from './contracts.ts';
-import type { ActivityEvent, ActivityStage, Conversation, Turn } from './contracts.ts';
+import type { ActivityEvent, ActivityStage, Conversation, RetrievalTrace, Turn } from './contracts.ts';
 import { getPack } from './corpus.ts';
 import { PersistentRetrieval } from './retrieval.ts';
 import { OpenAIConversation } from './provider.ts';
@@ -92,12 +92,13 @@ export class RagService {
     await save();stage(event);
    };
    await save();
-   let provider:OpenAIConversation|undefined;
+   let provider:OpenAIConversation|undefined,retrieved:RetrievalTrace|undefined;
    try {
     provider=this.provider(session);const currentProvider=provider,retrieval=new PersistentRetrieval(this.db,texts=>currentProvider.embed(texts));
     const history=conversation.turns.filter(t=>t.id!==turn.id);
     await progress('searching','Searching '+getPack(conversation.packId).shortName+'…');
     const trace=await retrieval.search(data.text,conversation.packId,history);
+    retrieved=trace;
     const documentCount=new Set(trace.passages.map(p=>p.sourceId)).size;
     await progress('retrieved',`Found ${trace.passages.length} passages across ${documentCount} document${documentCount===1?'':'s'}.`);
     const labels={generating:'Preparing your answer…',checking:'Checking response format and source references…',repairing:'Preparing the answer again to correct its format or source references…'};
@@ -105,7 +106,10 @@ export class RagService {
     trace.citations=response.citations.map((passageId,i)=>({number:i+1,passageId}));
     turn.status='complete';turn.response=response;turn.trace=trace;turn.usage=usage;
    } catch(e) {
-    turn.status='failed';turn.error=recoveryMessage;turn.usage=provider?.usageSnapshot()??null;
+    // Keep verified search results separate from an answer. Failed generations
+    // have no citations, draft or response and never become conversation context.
+    turn.status='failed';turn.trace=retrieved??null;turn.usage=provider?.usageSnapshot()??null;
+    turn.error=retrieved?'Pathway found related passages but couldn’t generate an answer. Your question is saved.':recoveryMessage;
     console.error(JSON.stringify({event:'rag_turn_failed',turnId:turn.id,code:e instanceof RagError?e.code:'SERVICE_FAILURE'}));
    }
    await progress(turn.status==='complete'?'complete':'failed',turn.status==='complete'?'Answer ready.':'The answer could not be completed.');return turn;

@@ -5,7 +5,7 @@ import type { RagService } from './service.ts';
 import { packs, documents, passages } from './corpus.ts';
 import { HttpError } from '../app/session.ts';
 import { providerConfiguration } from '../agent/runtime.ts';
-import { defaultConversationModel } from './provider.ts';
+import { configuredConversationModel } from './provider.ts';
 import { providerDailyCeiling } from './service.ts';
 import type { ActivityEvent } from './contracts.ts';
 
@@ -15,7 +15,7 @@ export async function ragHttp(req:IncomingMessage,res:ServerResponse,url:URL,ser
  if(path==='/session'&&req.method==='GET'){
   const s=await service.sessions.get(req,res,true);await service.sessions.limit('read.'+s.token_hash,240,60);
   const config=providerConfiguration();
-  json(res,200,{csrf:s.csrf,expiresAt:s.expires_at,live:config.enabled,model:process.env.PATHWAY_RAG_MODEL??defaultConversationModel,
+  json(res,200,{csrf:s.csrf,expiresAt:s.expires_at,live:config.enabled,model:configuredConversationModel(),
    limits:{dailyRequests:providerDailyCeiling(undefined,config.daily),sessionRequests:Math.min(config.perSession,40)}});return;
  }
  const s=await service.sessions.get(req,res);await service.sessions.limit('read.'+s.token_hash,240,60);

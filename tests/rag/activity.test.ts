@@ -49,3 +49,17 @@ test('provider failure records a terminal activity and a retry starts a fresh at
   assert.equal(retry.activity?.events[0]?.attempt,2);assert.equal(retry.activity?.events[0]?.sequence,1);
  }finally{service.provider=original;}
 });
+test('a generation outage preserves related evidence with no invented answer, cross-pack or secret leakage',async()=>{
+ const original=service.provider,search=PersistentRetrieval.prototype.search;
+ const convo=await service.start(visitor,{scenarioId:'alder'}),question='What document is missing?';
+ const pack=getPack('alder'),sources=lexicalControl(question,passages,'alder');
+ try{
+  PersistentRetrieval.prototype.search=async()=>({question,query:question,packId:'alder',packName:pack.name,caseId:pack.caseId,method:'hybrid',passages:sources,citations:[]});
+  service.provider=()=>new OpenAIConversation('fixture',async()=>{},'gpt-6-luna',(async()=>new Response('private detail',{status:404})) as typeof fetch);
+  const turn=await service.send(visitor,{conversationId:convo.id,requestId:randomUUID(),text:question});
+  assert.equal(turn.status,'failed');assert.equal(turn.response,null);assert.deepEqual(turn.trace?.citations,[]);
+  assert.deepEqual(turn.trace?.passages,sources);assert.doesNotMatch(JSON.stringify(turn),/private detail|PROVIDER_/);
+  await service.configure(visitor,{conversationId:convo.id,packId:'access'});
+  assert.deepEqual((await service.read(visitor,convo.id)).turns[0],turn);
+ }finally{service.provider=original;PersistentRetrieval.prototype.search=search;}
+});

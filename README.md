@@ -79,7 +79,7 @@ flowchart LR
     A[Question and recent same-pack context] --> B[Current pack and case filters]
     B --> C[Hybrid retrieval]
     D[(PostgreSQL and pgvector)] --> C
-    C --> E[OpenAI GPT-5 mini]
+    C --> E[OpenAI GPT-6 Luna]
     E --> F[Response-format and source-ID validation]
     F --> G[Saved answer, draft, sources and activity]
     G --> H[Chat and Email workspace]
@@ -89,7 +89,7 @@ flowchart LR
 | --- | --- |
 | Interface | Semantic HTML, CSS and browser JavaScript; responsive context drawer and independent conversation scrolling. |
 | Server | Node.js 24 and TypeScript, with session-scoped HTTP APIs. |
-| Generation | OpenAI **GPT-5 mini** through the Responses API, with low reasoning effort and structured outputs. |
+| Generation | OpenAI **GPT-6 Luna** through the Responses API, with low reasoning effort and structured outputs. |
 | Retrieval | PostgreSQL/pgvector hybrid vector and lexical ranking; OpenAI `text-embedding-3-small` embeddings cached persistently. |
 | Evidence | Current-source, pack and case filtering; validated citation membership and saved exact source snapshots. |
 | Progress | Persisted application events streamed as NDJSON, with bounded status polling when the hosting proxy buffers updates. No additional model calls. |
@@ -110,7 +110,9 @@ npm run build
 cp .env.example .env
 ```
 
-In your ignored `.env` file, set `OPENAI_API_KEY` to your own key and `PATHWAY_LIVE_GENERATION=enabled` to enable answers. Keep `PATHWAY_RAG_MODEL=gpt-5-mini`, `PATHWAY_RAG_REASONING=low`, and positive provider request limits. Live answers and uncached embeddings use your OpenAI account’s API budget.
+In your ignored `.env` file, set `OPENAI_API_KEY` to your own key and `PATHWAY_LIVE_GENERATION=enabled` to enable answers. Keep `PATHWAY_RAG_MODEL=gpt-6-luna`, `PATHWAY_RAG_REASONING=low`, and positive provider request limits. Live answers and uncached embeddings use your OpenAI account’s API budget.
+
+[OpenAI retired GPT-5 mini on December 11, 2026](https://developers.openai.com/api/docs/deprecations). Pathway maps its two retired configuration names to [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) before opening a session or making a model call. The session and usage records show the effective model. The earlier evaluation below measured GPT-5 mini. No automatic model switch or retry occurs on provider errors. When retrieval succeeds but generation fails, the saved question includes related passages for inspection without presenting them as a generated answer.
 
 ```sh
 node --env-file=.env dist/src/app/server.js
