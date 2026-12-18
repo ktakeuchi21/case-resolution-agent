@@ -6,7 +6,9 @@ export class HttpError extends Error {readonly status:number;constructor(status:
 export interface Session {token_hash:string;csrf:string;workspace:string|null;role:'office'|'manager'|'supervisor'|'knowledge_reviewer';scenario:string;demo_clock:Date;expires_at:Date;reset_count:number;actions:number;notice_acknowledged_at?:Date|null}
 export const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 export class Sessions {
- readonly db:Database;constructor(db:Database){this.db=db;}
+ readonly db:Database;
+ readonly #edgeAddress?:string;
+ constructor(db:Database,edgeAddress?:string){this.db=db;this.#edgeAddress=edgeAddress;}
  async limit(key:string,max:number,seconds:number){
   const r=await this.db.pool.query("INSERT INTO portfolio.limits(key,hits,expires_at) VALUES($1,1,clock_timestamp()+$2*interval '1 second') ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN portfolio.limits.expires_at<clock_timestamp() THEN 1 ELSE portfolio.limits.hits+1 END,expires_at=CASE WHEN portfolio.limits.expires_at<clock_timestamp() THEN clock_timestamp()+$2*interval '1 second' ELSE portfolio.limits.expires_at END RETURNING hits",[key,seconds]);
   if(r.rows[0].hits>max)throw new HttpError(429,'Demo rate limit reached. Please wait before trying again.');
@@ -20,10 +22,10 @@ export class Sessions {
   await this.db.pool.query('DELETE FROM portfolio.sessions WHERE expires_at<clock_timestamp()');
   await this.db.pool.query('DELETE FROM portfolio.items WHERE expires_at<clock_timestamp()');
   await this.db.pool.query('DELETE FROM portfolio.limits WHERE expires_at<clock_timestamp()');
-  await this.limit('session-global',100,3600);await this.limit('session-ip.'+digest(req.socket.remoteAddress??'unknown'),10,3600);
+  await this.limit('session-global',100,3600);await this.limit('session-ip.'+digest(this.#edgeAddress??req.socket.remoteAddress??'unknown'),10,3600);
   const value=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
   const r=await this.db.pool.query("INSERT INTO portfolio.sessions(token_hash,csrf,expires_at) VALUES($1,$2,clock_timestamp()+interval '4 hours') RETURNING *",[digest(value),csrf]);
-  const secure=process.env.NODE_ENV==='production';res.setHeader('Set-Cookie',`pathway_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=14400${secure?'; Secure':''}`);return r.rows[0] as Session;
+  const secure=this.#edgeAddress!==undefined||process.env.NODE_ENV==='production';res.setHeader('Set-Cookie',`pathway_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=14400${secure?'; Secure':''}`);return r.rows[0] as Session;
  }
  verifyCsrf(req:IncomingMessage,s:Session){const given=req.headers['x-csrf-token'];if(typeof given!=='string'||!/^[a-f0-9]{64}$/.test(given)||!timingSafeEqual(Buffer.from(given),Buffer.from(s.csrf)))throw new HttpError(403,'Request verification failed. Refresh the page and try again.');}
  async reserveWorkspace(workspace:string){

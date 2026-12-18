@@ -105,7 +105,7 @@ export class OpenAIConversation {
  #started=performance.now();
  #generationUsage:Usage|null=null;
  readonly key:string;readonly reserve:()=>Promise<void>;readonly model:string;readonly transport:typeof fetch;
- constructor(key:string,reserve:()=>Promise<void>,model=configuredConversationModel(),transport:typeof fetch=fetch){
+ constructor(key:string,reserve:()=>Promise<void>,model=configuredConversationModel(),transport:typeof fetch=globalThis.fetch.bind(globalThis)){
   if(!Object.hasOwn(modelSettings,model))throw new RagError('MODEL_CONFIGURATION');
   this.key=key;this.reserve=reserve;this.model=model;this.transport=transport;
  }

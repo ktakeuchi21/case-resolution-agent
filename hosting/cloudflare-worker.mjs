@@ -2,9 +2,9 @@
 // No bindings, credentials, content logging, model calls, or body persistence.
 const publicOrigin = 'https://kaitakeuchi.com';
 const mount = '/projects/pathway';
-const staticOrigin = 'https://case-resolution-frontend.onrender.com';
-const apiOrigin = 'https://case-resolution-agent.onrender.com';
-const staticPaths = new Set([
+export const staticOrigin = 'https://case-resolution-frontend.onrender.com';
+export const apiOrigin = 'https://case-resolution-agent.onrender.com';
+export const staticPaths = new Set([
   '/', '/index.html', '/mark.svg', '/rag.css', '/rag-app.js', '/rag-activity.js',
   '/rag-walkthrough.js', '/rag-catalog.json', '/analytics.js', '/analytics-config.js',
   '/hosting.js', '/vendor/umami.js', '/images/agents/access.webp',
@@ -69,7 +69,7 @@ function scopedCookie(raw) {
   return `pathway_session=${token}; Path=${mount}/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}` + (expires ? `; Expires=${expires}` : '');
 }
 
-// The injectable fetch is for network-free contract tests. Production always uses fetch.
+// The active Worker supplies a local dispatcher. Only the fallback uses network fetch.
 export async function handlePathwayRequest(request, fetchUpstream = fetch) {
   const url = new URL(request.url);
   if (url.origin !== publicOrigin || (url.pathname !== mount && !url.pathname.startsWith(mount + '/'))) return failure(404, 'This page is unavailable.');

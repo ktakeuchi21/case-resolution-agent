@@ -1,76 +1,45 @@
 # Pathway on the portfolio domain
 
-The Cloudflare Worker mounts the interactive synthetic app at
-`https://kaitakeuchi.com/projects/pathway/`. The path without a trailing slash
-redirects to this canonical address. Use the trailing slash in links that include
-query parameters: Cloudflare's exact no-slash route does not match a query string.
+The [public synthetic demo](https://kaitakeuchi.com/projects/pathway/) runs on
+Cloudflare Workers. The [deployment guide](cloudflare-chat.md) covers the active
+Worker, database connection, checks and rollback.
 
-The existing Cloudflare zone must proxy `kaitakeuchi.com`. These two routes take
-precedence only for the Pathway mount; the rest of the portfolio keeps its current
-host. They require no DNS migration, database migration, new storage, plan upgrade,
-or additional model calls.
+| File | Purpose |
+| --- | --- |
+| [wrangler-chat.jsonc](wrangler-chat.jsonc) | Active `pathway-chat` Worker and its two HTTPS routes |
+| [cloudflare-chat.mjs](cloudflare-chat.mjs) | Chat API, Hyperdrive and static asset dispatcher |
+| [prepare-assets.mjs](prepare-assets.mjs) | Verify and copy only the permitted files from a fresh build |
+| [check-chat.mjs](check-chat.mjs) | Exercise the bundled Worker against a disposable local database and simulated model |
+| [cloudflare-worker.mjs](cloudflare-worker.mjs) | Common request policy and fallback proxy implementation |
+| [wrangler.jsonc](wrangler.jsonc) | Inactive `pathway-portfolio` proxy with no routes |
 
-## Request handling
+## Public request policy
 
-- Published RAG assets go to `case-resolution-frontend.onrender.com`. The explicit
-  allowlist includes the current module chain, catalog, portraits and favicon.
-- Session, conversation, start, configure, send and feedback requests go directly
-  to `case-resolution-agent.onrender.com`. Health checks use that origin too.
-  Other APIs, including ingestion and evaluation preparation, are not exposed.
-- The Worker preserves the browser's `Origin`; the backend must trust exactly
-  `https://kaitakeuchi.com` for its RAG endpoints. POST requests still require the
-  existing CSRF token. No CORS permission is added.
-- Only `pathway_session` reaches the API. Portfolio cookies, authorization and
-  referrer headers are discarded. The returned session cookie remains host-only,
-  HttpOnly, Secure and SameSite=Strict, with `Path=/projects/pathway/` and its
-  existing four-hour maximum age. Unexpected domains or weaker session cookies
-  fail closed. Static assets never receive or set cookies through the Worker.
-- API requests and responses bypass caches. NDJSON response bodies pass through
-  as streams, so progress does not wait for answer completion. The existing
-  backend can still need time to wake up; the static homepage loads separately.
-- Upstream security headers, including Content Security Policy, are preserved.
-  HSTS stays under the portfolio's Cloudflare policy because it applies to the
-  entire hostname, not just the Pathway path.
-  Upstream redirects fail closed. External links can navigate to the public
-  homepage; cross-site API and asset subrequests are rejected.
+The exact path `/projects/pathway` redirects to `/projects/pathway/`. Include
+the trailing slash when linking with a query string. Cloudflare's exact route
+does not match query strings on the no-slash path. Only the Pathway mount on
+`kaitakeuchi.com` is served by this Worker. The rest of the site keeps its host.
 
-This Worker has no data-store bindings and does not log or persist request bodies.
-Workers Logs, Logpush, source-map uploads, `workers.dev` and preview URLs are
-disabled in the checked-in configuration. Existing Cloudflare/Render service
-telemetry is separate from application logging.
+The allowlist covers the homepage, 14 public files, health, session,
+conversation, start, configure, send and feedback. Other APIs, including
+ingestion and evaluation preparation, are not exposed. External links can
+navigate to the homepage. Cross-site API and asset requests are rejected.
+POST requests require the exact portfolio origin, JSON and the CSRF token.
 
-## Verify and release
+Only the Pathway cookie reaches the API. It is host-only, HttpOnly, Secure and
+SameSite=Strict with a four-hour lifetime and `Path=/projects/pathway/`.
+Portfolio cookies, authorization, referrer and client-supplied address headers
+are discarded. The native handler uses the Cloudflare connection address for
+the existing hashed rate limit. Static files do not receive session cookies.
 
-From the repository root:
+API responses bypass caches. Progress streams pass through without buffering.
+The Worker applies the application's content security and framing policies.
+HSTS stays under the portfolio's policy because it applies to the entire host.
+Worker logs, Logpush, source-map uploads, public preview links and
+`workers.dev` are disabled in both configurations. Hosted platform telemetry
+is separate.
 
-```sh
-node --test tests/pathway-edge.test.ts
-npm run typecheck
-npx wrangler deploy --config hosting/wrangler.jsonc --dry-run
-```
-
-The tests use mock upstreams and make no network or model calls. They cover fixed
-routing, the real frontend module dependency chain, origin/CSRF protections,
-cookie isolation, response headers, and delivery of a stream's first chunk before
-its final chunk exists.
-
-Deploy the relative-asset frontend and the exact-origin backend support before
-activating the Worker. Use the existing authorized Cloudflare account:
-
-```sh
-npx wrangler deploy --config hosting/wrangler.jsonc
-```
-
-Then verify the canonical redirect, static assets, session cookie scope, all three
-scenarios, a retained synthetic response stream, and conversation reload at the
-public URL. Keep testing within existing request limits. Check that a non-Pathway
-portfolio page still resolves through its existing host.
-
-Rollback removes only this Worker's two route assignments or restores a previously
-verified Worker version. The original Render URLs remain available. Do not change
-the portfolio DNS records or another Worker's routes as part of rollback.
-
-Cloudflare references: [route matching](https://developers.cloudflare.com/workers/configuration/routing/routes/),
-[request cache and redirect controls](https://developers.cloudflare.com/workers/runtime-apis/request/),
-[Set-Cookie handling](https://developers.cloudflare.com/workers/runtime-apis/headers/),
-and [Workers Logs configuration](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
+See Cloudflare's [route matching](https://developers.cloudflare.com/workers/configuration/routing/routes/),
+[request controls](https://developers.cloudflare.com/workers/runtime-apis/request/),
+[response header handling](https://developers.cloudflare.com/workers/runtime-apis/headers/)
+and [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).

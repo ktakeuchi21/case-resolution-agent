@@ -190,11 +190,37 @@ test('upstream redirects and network errors are contained without exposing desti
 });
 
 test('deployment is confined to the exact portfolio mount with logging and alternate public URLs disabled', () => {
-  const config = JSON.parse(readFileSync('hosting/wrangler.jsonc', 'utf8'));
+  const config = JSON.parse(readFileSync('hosting/wrangler-chat.jsonc', 'utf8'));
+  assert.equal(config.name, 'pathway-chat');
+  assert.equal(config.main, 'cloudflare-chat.mjs');
   assert.equal(config.workers_dev, false); assert.equal(config.preview_urls, false); assert.equal(config.logpush, false);
   assert.equal(config.observability.enabled, false); assert.equal(config.upload_source_maps, false);
   assert.deepEqual(config.routes, [
     { pattern: origin + mount, zone_name: 'kaitakeuchi.com' }, { pattern: origin + mount + '/*', zone_name: 'kaitakeuchi.com' },
   ]);
   assert(!('kv_namespaces' in config)); assert(!('r2_buckets' in config)); assert(!('durable_objects' in config));
+});
+
+test('only the native chat Worker handles traffic and its asset binding cannot serve the full build', () => {
+  const fallback = JSON.parse(readFileSync('hosting/wrangler.jsonc', 'utf8'));
+  const current = JSON.parse(readFileSync('hosting/wrangler-chat.jsonc', 'utf8'));
+  assert.equal(fallback.name, 'pathway-portfolio');
+  assert.equal(current.account_id, fallback.account_id);
+  assert.deepEqual(fallback.routes, []);
+  for (const key of ['workers_dev', 'preview_urls', 'upload_source_maps', 'logpush']) assert.equal(fallback[key], false);
+  assert.equal(fallback.observability.enabled, false);
+  assert.deepEqual(current.assets, {
+    directory: '../dist/worker-assets', binding: 'ASSETS', run_worker_first: true, html_handling: 'none',
+  });
+  assert.equal(current.hyperdrive.length, 1);
+  assert.equal(current.hyperdrive[0].binding, 'PATHWAY_DB');
+  assert.match(current.hyperdrive[0].id, /^(?!0{32}$)[a-f0-9]{32}$/);
+  assert.equal(current.limits.cpu_ms, 100);
+  assert.equal(current.placement.region, 'aws:us-west-2');
+  assert.deepEqual(Object.keys(current.vars).sort(), [
+    'NODE_ENV', 'PATHWAY_DATABASE_PROFILE', 'PATHWAY_LIVE_GENERATION', 'PATHWAY_PROVIDER_DAILY_REQUESTS',
+    'PATHWAY_PROVIDER_SESSION_REQUESTS', 'PATHWAY_RAG_DAILY_REQUESTS', 'PATHWAY_RAG_MODEL', 'PATHWAY_RAG_REASONING',
+  ]);
+  assert.equal(current.vars.PATHWAY_PROVIDER_SESSION_REQUESTS, '40');
+  assert.equal(current.vars.PATHWAY_RAG_DAILY_REQUESTS, '1000');
 });

@@ -6,7 +6,7 @@ Pathway is a RAG chatbot for non-clinical pharmaceutical access and patient-supp
 
 **[Try the live demo](https://kaitakeuchi.com/projects/pathway/)** · [Explore the knowledge](https://kaitakeuchi.com/projects/pathway/#knowledge) · [View evaluation](https://kaitakeuchi.com/projects/pathway/#evaluation)
 
-The app is served through a narrow Cloudflare route to the existing Render frontend and API. The [portfolio case study](https://kaitakeuchi.com/project-notes/pathway/) is separate; the [direct Render address](https://case-resolution-frontend.onrender.com/) remains available.
+The [Cloudflare Worker](hosting/cloudflare-chat.md) serves the app and runs the chat API at the same portfolio address. It uses Hyperdrive to connect to the existing synthetic Supabase database. The [portfolio case study](https://kaitakeuchi.com/project-notes/pathway/) is separate. The original Render services are retained for rollback.
 
 ## Why I built Pathway
 

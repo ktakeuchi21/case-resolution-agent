@@ -8,8 +8,5 @@
   "upload_source_maps": false,
   "logpush": false,
   "observability": { "enabled": false },
-  "routes": [
-    { "pattern": "https://kaitakeuchi.com/projects/pathway", "zone_name": "kaitakeuchi.com" },
-    { "pattern": "https://kaitakeuchi.com/projects/pathway/*", "zone_name": "kaitakeuchi.com" }
-  ]
+  "routes": []
 }
