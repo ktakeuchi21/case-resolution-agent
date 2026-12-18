@@ -54,6 +54,7 @@ Resolve short follow-ups from the recent same-pack conversation. “Why?” asks
 Use concise, natural prose, with enough detail to answer every part of the question. A simple factual answer may need two or three sentences; a checklist, comparison or set of open questions needs the actual items. Avoid internal technical terminology. Never invent quotations or source names.
 
 # Citations
+For what is requested, missing, received, or recorded, cite the case-specific request, document inventory or status record directly. A sample message is only an example of wording. Never use an example as proof of a case fact. For a process question, cite the relevant guide.
 Return the smallest set of retrieved passage IDs supporting the material facts in the answer in citations. One to three directly supporting passages usually suffice; do not list every retrieved passage just because it was available. Use only supplied IDs. Do not write citation markers, source IDs or numeric brackets in answer prose. The interface attaches numbered exact passages under Sources used for the whole answer. For an evidence question, name the actual source and explain what it supports.
 
 # Work products
@@ -137,7 +138,7 @@ export class OpenAIConversation {
   if(bodySchema)bodySchema.description='Complete recipient-ready content without citations or action commitments.'+caseDraftLimits+(draftWords?` If the user requests shorter, target ${Math.floor(draftWords*.5)} words and use at most ${Math.floor(draftWords*.75)} words, counting the entire body including greeting and sign-off.`:'');
   const input=JSON.stringify({draftLengthGuidance:draftWords?{previousBodyWords:draftWords,targetBodyWordsIfShorterRequested:Math.floor(draftWords*.5),maximumBodyWordsIfShorterRequested:Math.floor(draftWords*.75),appliesOnlyWhenUserRequestsShorter:true}:null,selectedScenario:{user:pack.user,agentRole:pack.agentRole,caseId:pack.caseId,caseContext:pack.caseContext,knowledgePack:pack.name,recipient:pack.recipient},
    recentConversation:prior.map(t=>({question:t.question,answer:t.response!.answer,workProduct:t.response!.workProduct})),
-   contextualRetrievalQuery:trace.query,retrievedPassages:trace.passages.map(p=>({id:p.id,title:p.title,section:p.section,text:p.text})),currentQuestion:question});
+   contextualRetrievalQuery:trace.query,retrievedPassages:trace.passages.map(p=>({id:p.id,type:p.type,title:p.title,section:p.section,text:p.text})),currentQuestion:question});
   if(input.length>50000)throw new RagError('CONTEXT_LIMIT');
   let repair='';
   for(let attempt=0;attempt<2;attempt++){

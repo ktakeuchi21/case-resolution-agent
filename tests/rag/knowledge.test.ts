@@ -2,8 +2,21 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hash } from '../../src/integrity.ts';
 import { documents, passages, packs } from '../../src/rag/corpus.ts';
-import { eligible, lexicalControl } from '../../src/rag/retrieval.ts';
+import { caseRecordIds, eligible, lexicalControl } from '../../src/rag/retrieval.ts';
 import { knowledgeCases } from '../../src/rag/knowledge-evaluation-cases.ts';
+
+test('each pack reserves only its own primary records and leaves room for topical matches',()=>{
+ assert.deepEqual(caseRecordIds('alder'),['alder.N-101.1','alder.INV-1042.1']);
+ assert.deepEqual(caseRecordIds('access'),['access.BV-2086.1']);
+ assert.deepEqual(caseRecordIds('fulfillment'),['fulfillment.STATUS-3091.1']);
+ for(const pack of packs){
+  for(const id of caseRecordIds(pack.id)){
+   const record=passages.find(p=>p.id===id)!;
+   assert(eligible(record,pack.id));assert.equal(record.caseId,pack.caseId);
+   assert.doesNotMatch(record.type,/example|companion/i);
+  }
+ }
+});
 
 test('additive knowledge expansion preserves every original source snapshot byte for byte',()=>{
  const original=passages.filter(p=>p.version!=='1.1');

@@ -12,7 +12,13 @@ Version 1.1 adds 18 documents and 72 passages to the original 24-document, 38-pa
 | Coverage & access | Member-information reconciliation; returned-benefit review worksheet; conditional authorization-packet preparation; plan-change/discrepancy routing; office-call and email examples; ACC-2086 recorded briefing. |
 | Specialty pharmacy fulfillment | Consent completion/receipt checklist; program-to-pharmacy handoff; conflicting consent and intake reports; shipment evidence; patient-message examples; FUL-3091 recorded briefing. |
 
-Each new document has four focused sections. Questions can retrieve a specific checklist, troubleshooting step or example without sending the entire pack to the model. The existing hybrid retrieval still returns at most eight passages. Model, reasoning effort, request ceilings, ranking and case/status filters are unchanged.
+Each new document has four focused sections. Questions can retrieve a specific checklist, troubleshooting step or example without sending the entire pack to the model. Hybrid retrieval returns at most eight passages.
+
+## Primary records in chat · December 18, 2026
+
+When asked “What document is missing?”, the previous search returned a correspondence example but missed both the request and the inventory. Pathway now reserves up to two positions for the opening sections of the selected case’s current request, inventory or status record. The other positions retain the original hybrid ordering. The same database filters, embedding model and passage integrity checks apply to every position. The Grounding panel identifies the primary records. Generation receives source types so a worked example can inform wording while recorded facts cite the underlying records.
+
+Applying this selection rule to the [saved Knowledge Pack 1.1 rankings](../artifacts/rebuild/knowledge-retrieval-d1127f45a733b7547da1f4bae16e78438565ce39466e913a17b73b03b31a0f46.json) increased mean recall for the original 36 questions from 68.98% to 78.24%. The intended guide remained present in all 18 expansion probes. This offline comparison reused saved rankings. It measures passage inclusion, and makes no estimate of new model answer quality.
 
 ## Source boundaries
 
