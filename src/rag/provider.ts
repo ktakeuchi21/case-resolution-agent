@@ -71,6 +71,7 @@ Return two useful short suggestedFollowups and retrievalContext of at most 500 c
 export function validateAnswer(value:unknown,trace:RetrievalTrace):Answer {
  const answer=Answer.parse(value),allowed=new Set(trace.passages.map(p=>p.id));
  if(new Set(answer.citations).size!==answer.citations.length||answer.citations.some(id=>!allowed.has(id)))throw new RagError('INVALID_CITATIONS');
+ if(/[\uE200-\uE202]/u.test(JSON.stringify(answer)))throw new RagError('INVALID_CITATION_MAPPING');
  const markers=[...answer.answer.matchAll(/\[(\d+)\]/g)].map(m=>Number(m[1]));
  if(markers.some(n=>n<1||n>answer.citations.length))throw new RagError('INVALID_CITATION_MAPPING');
  if(answer.workProduct&&/\[\d+\]/.test(answer.workProduct.body))throw new RagError('DRAFT_CITATION_LEAK');
@@ -80,7 +81,13 @@ export function numberCitations(value:unknown,trace:RetrievalTrace):Answer {
  const answer=Answer.parse(value),allowed=new Set(trace.passages.map(p=>p.id));
  if(new Set(answer.citations).size!==answer.citations.length||answer.citations.some(id=>!allowed.has(id)))throw new RagError('INVALID_CITATIONS');
  const cited:string[]=answer.workProduct?[...answer.citations]:[];
- const text=answer.answer.replace(/\[(\d+|[a-z]+\.[^\]\s]+)\]/g,(_marker,reference:string)=>{
+ // The model occasionally repeats the structured references using private-use
+ // citation delimiters. Verify every ID before removing redundant markup.
+ const prose=answer.answer.replace(/[ \t]*\uE200cite\uE202([^\uE200\uE201]+)\uE201/gu,(_marker,refs:string)=>{
+  if(refs.split('\uE202').some(id=>!answer.citations.includes(id)))throw new RagError('INVALID_CITATIONS');
+  return '';
+ }).trim();
+ const text=prose.replace(/\[(\d+|[a-z]+\.[^\]\s]+)\]/g,(_marker,reference:string)=>{
   const id=/^\d+$/.test(reference)?answer.citations[Number(reference)-1]:reference;
   if(!id||!allowed.has(id)||!answer.citations.includes(id))throw new RagError('INVALID_CITATIONS');
   if(!cited.includes(id))cited.push(id);

@@ -18,16 +18,19 @@ export function contextualQuery(question:string,packId:PackId,history:Turn[]) {
  recent.length?`Recent questions: ${recent.map(t=>t.question).join(' → ')}`:'',`Current question: ${question}`].filter(Boolean).join('\n');
 }
 export const eligible=(p:Passage,packId:PackId)=>p.packId===packId&&p.status==='current'&&(p.caseId===null||p.caseId===getPack(packId).caseId);
-// Opening sections of case records describe the actual request, inventory or
-// status. Keep room for these even when examples match the question better.
+// Opening sections describe the recorded request, inventory or status. Reserve
+// the request's rationale too, so a short "Why?" can cite the actual reason.
 // Only IDs are selected here. All text still comes through the filtered DB query.
 export function caseRecordIds(packId:PackId) {
  const records=new Map<string,string>();
+ let rationale:string|undefined;
  for(const p of passages){
   if(!eligible(p,packId)||p.caseId===null||!['Case-specific request','Document inventory','Status record'].includes(p.type))continue;
   if(!records.has(p.sourceId))records.set(p.sourceId,p.id);
+  else if(p.type==='Case-specific request'&&p.section==='Reason and timing')rationale=p.id;
  }
- return [...records.values()].slice(0,2);
+ const opening=[...records.values()].slice(0,2);
+ return rationale?[...opening,rationale]:opening;
 }
 export function lexicalControl(query:string,corpus:Passage[],packId:PackId,limit=8):RetrievedPassage[] {
  const tokens=new Set(query.toLowerCase().match(/[a-z0-9]+/g)??[]);

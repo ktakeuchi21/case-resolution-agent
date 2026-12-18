@@ -94,6 +94,15 @@ test('provider passage-ID markers become stable user citations without changing 
  assert.throws(()=>numberCitations({...source,answer:'A fact. [access.BV-2086.1]'},trace));
  assert.throws(()=>numberCitations({...source,workProduct:{type:'email',subject:'Note',body:'Please send it. [alder.N-101.1]',status:'generated_not_sent'}},trace));
 });
+test('provider citation markup is stripped only for verified IDs and cannot leak into drafts',()=>{
+ const plain={...valid,answer:'The signed office note is requested.'};
+ const markup='\uE200cite\uE202alder.N-101.1\uE201';
+ assert.deepEqual(numberCitations({...plain,answer:plain.answer+' '+markup},trace),plain);
+ for(const marker of [markup.replace('N-101','unknown'),markup.replace('.1','.1\uE202other'),markup.slice(0,-1)]){
+  assert.throws(()=>numberCitations({...plain,answer:plain.answer+marker},trace));
+ }
+ assert.throws(()=>numberCitations({...plain,workProduct:{type:'email',subject:'Note',body:'Please send it. '+markup,status:'generated_not_sent'}},trace));
+});
 
 test('citation normalization keeps only actual prose references and never repairs claim text or accepts unknown IDs',()=>{
  const extra=trace.passages.find(p=>p.id!==valid.citations[0])!.id;
